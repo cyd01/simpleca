@@ -3,6 +3,7 @@ package key
 import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"fmt"
 	"os"
@@ -27,7 +28,7 @@ func Crypt(args []string) {
 	passphrase := f.String("passphrase", "", "Private key passphrase")
 
 	f.SetUsage(CryptUsage)
-	f.Parse(args[1:])
+	f.ParseArgs(args[1:])
 	if f.NArg() != 1 {
 		CryptUsage()
 	} else {
@@ -52,6 +53,11 @@ func Crypt(args []string) {
 			case *ed25519.PrivateKey:
 				fmt.Fprintln(os.Stderr, "ED25519 private key not available")
 				os.Exit(1)
+			case *mldsa.PrivateKey:
+				if err = WriteMLDSAKeyFile(key.(*mldsa.PrivateKey), *outpass, *out); err != nil {
+					fmt.Fprintln(os.Stderr, err)
+					os.Exit(1)
+				}
 			default:
 				fmt.Fprintln(os.Stderr, "Unknown private key type")
 				os.Exit(1)

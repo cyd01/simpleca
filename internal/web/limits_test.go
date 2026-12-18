@@ -59,3 +59,28 @@ func TestRequestedDays(t *testing.T) {
 		}
 	}
 }
+
+func TestRequestedPostQuantum(t *testing.T) {
+	previous := ConfigPostQuantum
+	defer func() { ConfigPostQuantum = previous }()
+
+	ConfigPostQuantum = false
+	for _, tc := range []struct {
+		query string
+		want  bool
+		ok    bool
+	}{
+		{"", false, true},
+		{"?post-quantum=true", true, true},
+		{"?post-quantum=false", false, true},
+		{"?post-quantum=", false, false},
+		{"?post-quantum=invalid", false, false},
+		{"?post-quantum=true&post-quantum=false", false, false},
+	} {
+		r := httptest.NewRequest("GET", "/crt"+tc.query, nil)
+		got, ok := requestedPostQuantum(httptest.NewRecorder(), r)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("%q: got (%v, %v), want (%v, %v)", tc.query, got, ok, tc.want, tc.ok)
+		}
+	}
+}

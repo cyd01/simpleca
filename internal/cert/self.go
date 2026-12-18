@@ -31,6 +31,7 @@ func Self(args []string) {
 	privKey := f.StringP("key", "k", "-", "Server private key file")
 	size := f.IntP("size", "s", 2048, "Private key size")
 	passphrase := f.String("passphrase", "", "Server private key passphrase")
+	postQuantum := f.Bool("post-quantum", false, "Generate or require an ML-DSA-65 key")
 
 	AltNames := f.StringP("alt-names", "a", "", "Coma separated alternate names list")
 	IPs := f.StringP("ips", "i", "", "Coma separated IP addresses list")
@@ -45,7 +46,7 @@ func Self(args []string) {
 	out := f.StringP("out", "c", "-", "Output file (- for standard output)")
 
 	f.SetUsage(SelfUsage)
-	f.Parse(args[1:])
+	f.ParseArgs(args[1:])
 	if f.NArg() != 0 {
 		SelfUsage()
 	} else {
@@ -80,6 +81,10 @@ func Self(args []string) {
 				fmt.Fprint(os.Stderr, err.Error())
 				os.Exit(1)
 			}
+			if *postQuantum && !key.IsPostQuantum(privateKey) {
+				fmt.Fprintln(os.Stderr, "--post-quantum requires an ML-DSA private key")
+				os.Exit(1)
+			}
 			fmt.Fprintln(os.Stderr, "Generating self-signed certificate")
 			err = GenerateSelfCertFile(CN, C, ST, L, O, OU, SA, PC, altNames, ips, privateKey, *days, *out)
 			if err != nil {
@@ -88,12 +93,12 @@ func Self(args []string) {
 			}
 		} else {
 			fmt.Fprintln(os.Stderr, "Generating private key")
-			privateKey, err := key.GenerateRSAKey(*size)
+			privateKey, err := key.GenerateSigningKey(*postQuantum, *size)
 			if err != nil {
 				fmt.Fprint(os.Stderr, err.Error())
 				os.Exit(1)
 			}
-			err = key.WriteRSAKeyFile(privateKey, *passphrase, *privKey)
+			err = key.WritePrivateKeyFile(privateKey, *passphrase, *privKey)
 			if err != nil {
 				fmt.Fprint(os.Stderr, err.Error())
 				os.Exit(1)
@@ -127,6 +132,9 @@ func GenerateSelfCertBytes(name, C, ST, L, O, OU, SA, PC string, altNames []stri
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
 		BasicConstraintsValid: true,
+	}
+	if key.IsPostQuantum(privKey) {
+		tmpl.KeyUsage = x509.KeyUsageDigitalSignature
 	}
 	if len(C) > 0 {
 		tmpl.Subject.Country = []string{C}

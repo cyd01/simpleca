@@ -3,6 +3,7 @@ package key
 import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"fmt"
 )
@@ -34,8 +35,20 @@ func CheckPublicKeyStrength(pub any) error {
 			return fmt.Errorf("ECDSA curve too small: %d bits, minimum is %d", bits, minECDSABits)
 		}
 	case ed25519.PublicKey:
+	case *mldsa.PublicKey:
 	default:
 		return fmt.Errorf("unsupported public key type %T", pub)
 	}
+
 	return nil
+}
+
+// IsPostQuantum reports whether key is an ML-DSA public or private key.
+func IsPostQuantum(key any) bool {
+	switch key.(type) {
+	case *mldsa.PrivateKey, *mldsa.PublicKey:
+		return true
+	default:
+		return false
+	}
 }

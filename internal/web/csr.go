@@ -1,8 +1,7 @@
 package web
 
 import (
-	"crypto/ecdsa"
-	"crypto/rsa"
+	"crypto"
 	"encoding/json"
 	"encoding/pem"
 	"net"
@@ -36,6 +35,10 @@ func Csr(w http.ResponseWriter, r *http.Request) {
 	O := GetParam(r, "O", ConfigO)
 	OU := GetParam(r, "OU", ConfigOU)
 	name := GetParam(r, "CN", "")
+	postQuantum, ok := requestedPostQuantum(w, r)
+	if !ok {
+		return
+	}
 	SA := ""
 	PC := ""
 	if len(name) == 0 {
@@ -53,54 +56,36 @@ func Csr(w http.ResponseWriter, r *http.Request) {
 		ips = []net.IP{net.ParseIP(strings.TrimSpace("127.0.0.1"))}
 	}
 
-	if kkey, err := key.LoadPrivateKey(body, passphrase); err != nil {
+	kkey, err := key.LoadPrivateKey(body, passphrase)
+	if err != nil {
 		http.Error(w, "Unable to convert to private key: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	privateKey, ok := kkey.(crypto.Signer)
+	if !ok {
+		http.Error(w, "Wrong key type", http.StatusBadRequest)
+		return
+	}
+	if postQuantum && !key.IsPostQuantum(privateKey) {
+		http.Error(w, "post-quantum mode requires an ML-DSA private key", http.StatusBadRequest)
+		return
+	}
+	ccsr, err := csr.GenerateCSR(name, C, ST, L, O, OU, SA, PC, altNames, ips, privateKey)
+	if err != nil {
+		http.Error(w, "Error while generating certificate signing request: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	csrBlock := csr.ConvertCSRToBlock(ccsr)
+	csrBytes := pem.EncodeToMemory(csrBlock)
+	if tools.Contains(r.Header["Accept"], "application/json") {
+		w.Header().Add("Content-type", "application/json")
+		r := Resp{Csr: string(csrBytes)}
+		resp, _ := json.Marshal(r)
+		w.WriteHeader(http.StatusOK)
+		w.Write(resp)
 	} else {
-		switch kkey.(type) {
-		case *rsa.PrivateKey:
-			privateKey := kkey.(*rsa.PrivateKey)
-			ccsr, err := csr.GenerateCSR(name, C, ST, L, O, OU, SA, PC, altNames, ips, privateKey)
-			if err != nil {
-				w.WriteHeader(http.StatusInternalServerError)
-				w.Write([]byte("Error while generate certificate signing request: " + err.Error()))
-				return
-			}
-			csrBlock := csr.ConvertCSRToBlock(ccsr)
-			csrBytes := pem.EncodeToMemory(csrBlock)
-			if tools.Contains(r.Header["Accept"], "application/json") {
-				w.Header().Add("Content-type", "application/json")
-				r := Resp{Csr: string(csrBytes)}
-				resp, _ := json.Marshal(r)
-				w.WriteHeader(http.StatusOK)
-				w.Write(resp)
-			} else {
-				w.Header().Add("Content-type", "text/plain")
-				w.WriteHeader(http.StatusOK)
-				w.Write(csrBytes)
-			}
-		case *ecdsa.PrivateKey:
-			privateKey := kkey.(*ecdsa.PrivateKey)
-			ccsr, err := csr.GenerateCSR(name, C, ST, L, O, OU, SA, PC, altNames, ips, privateKey)
-			if err != nil {
-				w.WriteHeader(http.StatusInternalServerError)
-				w.Write([]byte("Error while generate certificate signing request"))
-				return
-			}
-			csrBlock := csr.ConvertCSRToBlock(ccsr)
-			csrBytes := pem.EncodeToMemory(csrBlock)
-			if tools.Contains(r.Header["Accept"], "application/json") {
-				w.Header().Add("Content-type", "application/json")
-				r := Resp{Csr: string(csrBytes)}
-				resp, _ := json.Marshal(r)
-				w.WriteHeader(http.StatusOK)
-				w.Write(resp)
-			} else {
-				w.Header().Add("Content-type", "text/plain")
-				w.WriteHeader(http.StatusOK)
-				w.Write(csrBytes)
-			}
-		default:
-			http.Error(w, "Wrong key type", http.StatusBadRequest)
-		}
+		w.Header().Add("Content-type", "text/plain")
+		w.WriteHeader(http.StatusOK)
+		w.Write(csrBytes)
 	}
 }

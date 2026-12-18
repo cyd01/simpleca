@@ -31,6 +31,7 @@ func Create(args []string) {
 	privKey := f.StringP("key", "k", "-", "Private key file")
 	size := f.IntP("size", "s", 2048, "Private key size")
 	passphrase := f.String("passphrase", "", "Private key passphrase")
+	postQuantum := f.Bool("post-quantum", false, "Create a CA with an ML-DSA-65 key")
 	days := f.Int("days", 3650, "Not valid after days")
 	Country := f.String("C", "FR", "Country name")
 	State := f.String("ST", "France", "State")
@@ -42,7 +43,7 @@ func Create(args []string) {
 	out := f.StringP("out", "c", "-", "Output file (- for standard output)")
 
 	f.SetUsage(CreateUsage)
-	f.Parse(args[1:])
+	f.ParseArgs(args[1:])
 	if f.NArg() != 0 {
 		CreateUsage()
 	} else {
@@ -71,6 +72,10 @@ func Create(args []string) {
 				fmt.Fprint(os.Stderr, err.Error())
 				os.Exit(1)
 			}
+			if *postQuantum && !key.IsPostQuantum(privateKey) {
+				fmt.Fprintln(os.Stderr, "--post-quantum requires an ML-DSA CA private key")
+				os.Exit(1)
+			}
 			fmt.Fprintln(os.Stderr, "Generating CA certificate")
 			err = GenerateCACertFile(CN, C, ST, L, O, OU, SA, PC, privateKey, *days, *out)
 			if err != nil {
@@ -79,17 +84,18 @@ func Create(args []string) {
 			}
 		} else {
 			fmt.Fprintln(os.Stderr, "Generating CA private key")
-			privateKey, err := key.GenerateRSAKey(*size)
+			var privateKey crypto.Signer
+			var err error
+			privateKey, err = key.GenerateSigningKey(*postQuantum, *size)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err.Error())
+				os.Exit(1)
+			}
+			err = key.WritePrivateKeyFile(privateKey, *passphrase, *privKey)
 			if err != nil {
 				fmt.Fprint(os.Stderr, err.Error())
 				os.Exit(1)
 			}
-			err = key.WriteRSAKeyFile(privateKey, *passphrase, *privKey)
-			if err != nil {
-				fmt.Fprint(os.Stderr, err.Error())
-				os.Exit(1)
-			}
-			fmt.Fprintln(os.Stderr, "Generating CA certificate")
 			err = GenerateCACertFile(CN, C, ST, L, O, OU, SA, PC, privateKey, *days, *out)
 			if err != nil {
 				fmt.Fprint(os.Stderr, "Unable to generate CA certificate: "+err.Error())
@@ -111,7 +117,7 @@ func ConvertCACertBytes(caBytes []byte) (*x509.Certificate, error) {
 	return x509.ParseCertificate(caBytes)
 }
 
-func GenerateCACertBytes(CN, C, ST, L, O, OU, SA, PC string, key any, days int) ([]byte, error) {
+func GenerateCACertBytes(CN, C, ST, L, O, OU, SA, PC string, privateKey any, days int) ([]byte, error) {
 	ca := &x509.Certificate{
 		SerialNumber: big.NewInt(2019),
 		Subject: pkix.Name{
@@ -124,10 +130,9 @@ func GenerateCACertBytes(CN, C, ST, L, O, OU, SA, PC string, key any, days int) 
 			PostalCode:         []string{},
 			CommonName:         CN,
 		},
-		SignatureAlgorithm: x509.SHA256WithRSA,
-		NotBefore:          time.Now(),
-		NotAfter:           time.Now().AddDate(0, 0, days),
-		KeyUsage:           x509.KeyUsageDigitalSignature | x509.KeyUsageContentCommitment | x509.KeyUsageKeyEncipherment | x509.KeyUsageDataEncipherment | x509.KeyUsageKeyAgreement | x509.KeyUsageCertSign | x509.KeyUsageCRLSign | x509.KeyUsageEncipherOnly | x509.KeyUsageDecipherOnly,
+		NotBefore: time.Now(),
+		NotAfter:  time.Now().AddDate(0, 0, days),
+		KeyUsage:  x509.KeyUsageDigitalSignature | x509.KeyUsageContentCommitment | x509.KeyUsageKeyEncipherment | x509.KeyUsageDataEncipherment | x509.KeyUsageKeyAgreement | x509.KeyUsageCertSign | x509.KeyUsageCRLSign | x509.KeyUsageEncipherOnly | x509.KeyUsageDecipherOnly,
 		ExtKeyUsage: []x509.ExtKeyUsage{
 			x509.ExtKeyUsageAny,
 			x509.ExtKeyUsageServerAuth,
@@ -146,6 +151,11 @@ func GenerateCACertBytes(CN, C, ST, L, O, OU, SA, PC string, key any, days int) 
 		},
 		IsCA:                  true,
 		BasicConstraintsValid: true,
+	}
+	if !key.IsPostQuantum(privateKey) {
+		ca.SignatureAlgorithm = x509.SHA256WithRSA
+	} else {
+		ca.KeyUsage = x509.KeyUsageDigitalSignature | x509.KeyUsageContentCommitment | x509.KeyUsageCertSign | x509.KeyUsageCRLSign
 	}
 	if len(C) > 0 {
 		ca.Subject.Country = []string{C}
@@ -168,10 +178,10 @@ func GenerateCACertBytes(CN, C, ST, L, O, OU, SA, PC string, key any, days int) 
 	if len(PC) > 0 {
 		ca.Subject.PostalCode = []string{PC}
 	}
-	publicKey := key.(crypto.Signer).Public()
+	publicKey := privateKey.(crypto.Signer).Public()
 	ca.PublicKey = publicKey
 
-	return x509.CreateCertificate(rand.Reader, ca, ca, publicKey, key)
+	return x509.CreateCertificate(rand.Reader, ca, ca, publicKey, privateKey)
 }
 
 func ConvertCACertBytesToBlock(caBytes []byte) *pem.Block {
@@ -226,4 +236,15 @@ func GenerateCAPrivateKeyFile(keyfile, passphrase string, size int) error {
 		return err
 	}
 	return nil
+}
+
+func GenerateCAPrivateKeyFileWithPostQuantum(keyfile, passphrase string, size int, postQuantum bool) error {
+	if !postQuantum {
+		return GenerateCAPrivateKeyFile(keyfile, passphrase, size)
+	}
+	privateKey, err := key.GenerateMLDSAKey()
+	if err != nil {
+		return err
+	}
+	return key.WriteMLDSAKeyFile(privateKey, passphrase, keyfile)
 }

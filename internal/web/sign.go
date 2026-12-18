@@ -7,6 +7,7 @@ import (
 	"simpleca/internal/ca"
 	"simpleca/internal/cert"
 	"simpleca/internal/csr"
+	"simpleca/internal/key"
 	"simpleca/tools"
 )
 
@@ -21,6 +22,10 @@ func Sign(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	postQuantum, ok := requestedPostQuantum(w, r)
+	if !ok {
+		return
+	}
 	body, ok := readBody(w, r)
 	if !ok {
 		return
@@ -29,7 +34,11 @@ func Sign(w http.ResponseWriter, r *http.Request) {
 	if ccsr, err := csr.LoadCSR(body); err != nil {
 		http.Error(w, "Unable to convert to certificate signing request: "+err.Error(), http.StatusBadRequest)
 	} else {
-		crt, err := ca.CASign(ccsr, days, CaCert, CaKey, CaCertURL)
+		if postQuantum && (!key.IsPostQuantum(CaKey) || !key.IsPostQuantum(CaCert.PublicKey)) {
+			http.Error(w, "post-quantum mode requires an ML-DSA CA key and certificate", http.StatusBadRequest)
+			return
+		}
+		crt, err := ca.CASignWithPolicy(ccsr, days, CaCert, CaKey, CaCertURL, postQuantum)
 		if err != nil {
 			http.Error(w, "Can not sign certificate signing request: "+err.Error(), http.StatusBadRequest)
 			return

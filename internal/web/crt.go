@@ -42,6 +42,14 @@ func Crt(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	postQuantum, ok := requestedPostQuantum(w, r)
+	if !ok {
+		return
+	}
+	if postQuantum && (!key.IsPostQuantum(CaKey) || !key.IsPostQuantum(CaCert.PublicKey)) {
+		http.Error(w, "post-quantum mode requires an ML-DSA CA key and certificate", http.StatusBadRequest)
+		return
+	}
 
 	passphrase := GetParam(r, "passphrase", "")
 	C := GetParam(r, "C", ConfigC)
@@ -72,20 +80,22 @@ func Crt(w http.ResponseWriter, r *http.Request) {
 	}
 	defer releaseKeyWork()
 
-	mkey, err := key.GenerateRSAKey(size)
+	mkey, err := key.GenerateSigningKey(postQuantum, size)
 	if err != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		w.Write([]byte("Error while generate private key"))
+		http.Error(w, "Error while generating private key: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	keyBlock, err := key.ConvertRSAKeyToBlock(mkey, passphrase)
+	keyBlock, err := key.ConvertPrivateKeyToBlock(mkey, passphrase)
 	if err != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		w.Write([]byte("Can not convert key to block"))
+		http.Error(w, "Can not convert key to block: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	keyBytes := pem.EncodeToMemory(keyBlock)
-	publicKey, err := x509.MarshalPKIXPublicKey(&mkey.PublicKey)
+	publicKey, err := x509.MarshalPKIXPublicKey(mkey.Public())
+	if err != nil {
+		http.Error(w, "Can not encode public key: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
 	publicKeyBytes := pem.EncodeToMemory(&pem.Block{
 		Type:  "PUBLIC KEY",
 		Bytes: publicKey,
@@ -93,17 +103,15 @@ func Crt(w http.ResponseWriter, r *http.Request) {
 
 	ccsr, err := csr.GenerateCSR(name, C, ST, L, O, OU, SA, PC, altNames, ips, mkey)
 	if err != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		w.Write([]byte("Error while generate certificate signing request"))
+		http.Error(w, "Error while generating certificate signing request: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	csrBlock := csr.ConvertCSRToBlock(ccsr)
 	csrBytes := pem.EncodeToMemory(csrBlock)
 
-	ccrt, err := ca.CASign(ccsr, days, CaCert, CaKey, CaCertURL)
+	ccrt, err := ca.CASignWithPolicy(ccsr, days, CaCert, CaKey, CaCertURL, postQuantum)
 	if err != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		w.Write([]byte("Can not sign certificate signing request"))
+		http.Error(w, "Can not sign certificate signing request: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	crtBlock := cert.ConvertCertToBlock(ccrt)

@@ -30,12 +30,13 @@ func Sign(args []string) {
 	caPassphrase := f.String("ca-pass", "", "Private key passphrase of the certificates authority")
 	caCertFile := f.String("ca-cert", "ca.crt", "Certificate of the certificates authority")
 	caCertURL := f.String("issuer-cert-url", "", "URL of the certificates authority's certificate")
+	postQuantum := f.Bool("post-quantum", false, "Require ML-DSA CA and CSR keys")
 
 	days := f.Int("days", MaxCertDays, "Not valid after days")
 	out := f.StringP("out", "c", "-", "Output file (- for standard output)")
 
 	f.SetUsage(SignUsage)
-	f.Parse(args[1:])
+	f.ParseArgs(args[1:])
 	if f.NArg() != 1 {
 		SignUsage()
 	} else {
@@ -72,7 +73,11 @@ func Sign(args []string) {
 			os.Exit(1)
 		}
 
-		crt, err := CASign(csr, *days, caCert, caKey, *caCertURL)
+		if *postQuantum && (!key.IsPostQuantum(caKey) || !key.IsPostQuantum(caCert.PublicKey)) {
+			fmt.Fprintln(os.Stderr, "--post-quantum requires an ML-DSA CA key and certificate")
+			os.Exit(1)
+		}
+		crt, err := CASignWithPolicy(csr, *days, caCert, caKey, *caCertURL, *postQuantum)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Unable to sign certificate "+err.Error())
 			os.Exit(1)
@@ -89,9 +94,16 @@ const MaxCertDays = 1095
 
 // Sign CSR with CA
 func CASign(csr *x509.CertificateRequest, days int, ca *x509.Certificate, caPrivKey any, caCertURL string) (*x509.Certificate, error) {
+	return CASignWithPolicy(csr, days, ca, caPrivKey, caCertURL, false)
+}
+
+func CASignWithPolicy(csr *x509.CertificateRequest, days int, ca *x509.Certificate, caPrivKey any, caCertURL string, postQuantum bool) (*x509.Certificate, error) {
 	var err error
 	if days < 1 || days > MaxCertDays {
 		return nil, fmt.Errorf("validity must be between 1 and %d days", MaxCertDays)
+	}
+	if postQuantum && (!key.IsPostQuantum(caPrivKey) || !key.IsPostQuantum(ca.PublicKey) || !key.IsPostQuantum(csr.PublicKey)) {
+		return nil, fmt.Errorf("post-quantum mode requires ML-DSA CA and CSR keys")
 	}
 	// Checked first so that an oversized key can not make verification expensive.
 	if err = key.CheckPublicKeyStrength(csr.PublicKey); err != nil {
@@ -120,6 +132,9 @@ func CASign(csr *x509.CertificateRequest, days int, ca *x509.Certificate, caPriv
 		EmailAddresses: csr.EmailAddresses,
 		IPAddresses:    csr.IPAddresses,
 		URIs:           csr.URIs,
+	}
+	if key.IsPostQuantum(csr.PublicKey) {
+		certTemplate.KeyUsage = x509.KeyUsageDigitalSignature
 	}
 	if len(caCertURL) > 0 {
 		certTemplate.IssuingCertificateURL = []string{caCertURL}

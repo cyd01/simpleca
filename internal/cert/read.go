@@ -2,6 +2,7 @@ package cert
 
 import (
 	"bufio"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
@@ -32,7 +33,7 @@ Options:`)
 func Read(args []string) {
 
 	f.SetUsage(ReadUsage)
-	f.Parse(args[1:])
+	f.ParseArgs(args[1:])
 	if f.NArg() != 1 {
 		ReadUsage()
 	} else {
@@ -98,6 +99,8 @@ func PrintCert(cert *x509.Certificate) {
 		}
 		fmt.Printf("\n")
 		fmt.Println("                Exponent:", strconv.Itoa(pub.E), "("+fmt.Sprintf("0x%x", pub.E)+")")
+	case *mldsa.PublicKey:
+		fmt.Println("                ML-DSA public key:", publicKey.(*mldsa.PublicKey).Parameters())
 	default:
 		fmt.Println("                Unkonwn public key type")
 	}

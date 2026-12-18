@@ -9,7 +9,6 @@ import (
 
 	//	"crypto/ecdsa"
 	//	"crypto/elliptic"
-	"crypto/rsa"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -49,9 +48,10 @@ Commands:
 }
 
 var (
-	CaKey  *rsa.PrivateKey   = nil
-	CaCert *x509.Certificate = nil
-	days   int               = 90
+	CaKey       any               = nil
+	CaCert      *x509.Certificate = nil
+	days        int               = 90
+	postQuantum bool
 )
 
 ////
@@ -89,8 +89,10 @@ func Main(args []string) {
 	certFile := f.String("cert", "", "Certificate of the ACME web server (if ssl enabled)")
 
 	nbDays := f.Int("days", 0, "Not valid after days")
+	pq := f.Bool("post-quantum", false, "Require ML-DSA CA and certificate request keys")
 
-	f.Parse(args[1:])
+	f.ParseArgs(args[1:])
+	postQuantum = *pq
 
 	if *nbDays != 0 {
 		days = *nbDays
@@ -124,7 +126,7 @@ func Main(args []string) {
 	}
 
 	var err error
-	CaKey, err = key.LoadRSAKeyFile(*caKeyFile, *caPassphrase)
+	CaKey, err = key.LoadPrivateKeyFile(*caKeyFile, *caPassphrase)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err.Error())
 		os.Exit(1)
@@ -132,6 +134,10 @@ func Main(args []string) {
 	CaCert, err = cert.LoadCertFile(*caCertFile)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err.Error())
+		os.Exit(1)
+	}
+	if postQuantum && (!key.IsPostQuantum(CaKey) || !key.IsPostQuantum(CaCert.PublicKey)) {
+		fmt.Fprintln(os.Stderr, "--post-quantum requires an ML-DSA CA key and certificate")
 		os.Exit(1)
 	}
 
@@ -205,6 +211,12 @@ func createCrt(csrMsg *acme.CSRMessage) ([]byte, error) {
 
 	if err := key.CheckPublicKeyStrength(csr.PublicKey); err != nil {
 		return nil, err
+	}
+	if err := csr.CheckSignature(); err != nil {
+		return nil, err
+	}
+	if postQuantum && (!key.IsPostQuantum(CaKey) || !key.IsPostQuantum(csr.PublicKey)) {
+		return nil, errors.New("post-quantum mode requires ML-DSA CA and CSR keys")
 	}
 
 	serialNumberLimit := new(big.Int).Lsh(big.NewInt(1), 128)

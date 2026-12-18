@@ -27,7 +27,7 @@ func Public(args []string) {
 	passphrase := f.String("passphrase", "", "Private key passphrase")
 
 	f.SetUsage(PublicUsage)
-	f.Parse(args[1:])
+	f.ParseArgs(args[1:])
 	if f.NArg() != 1 {
 		PublicUsage()
 	} else {

@@ -1,8 +1,10 @@
 package key
 
 import (
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -28,13 +30,17 @@ func Create(args []string) {
 	size := f.Int("size", 2048, "Private key size (in bits")
 	out := f.String("out", "-", "Output file (- for standard output)")
 	passphrase := f.String("passphrase", "", "Private key passphrase")
-	ktype := f.String("type", "rsa", "Private key type (rsa, or ecdsa)")
+	ktype := f.String("type", "rsa", "Private key type (rsa, ecdsa, or mldsa)")
+	postQuantum := f.Bool("post-quantum", false, "Generate an ML-DSA-65 private key")
 
 	f.SetUsage(CreateUsage)
-	f.Parse(args[1:])
+	f.ParseArgs(args[1:])
 	if f.NArg() != 0 {
 		CreateUsage()
 	} else {
+		if *postQuantum {
+			*ktype = "mldsa"
+		}
 		switch *ktype {
 		case "rsa":
 			if err := GenerateRSAKeyFile(*size, *passphrase, *out); err != nil {
@@ -43,6 +49,11 @@ func Create(args []string) {
 			}
 		case "ecdsa":
 			if err := GenerateECDSAKeyFile(*passphrase, *out); err != nil {
+				fmt.Fprint(os.Stderr, err.Error())
+				os.Exit(1)
+			}
+		case "mldsa":
+			if err := GenerateMLDSAKeyFile(*passphrase, *out); err != nil {
 				fmt.Fprint(os.Stderr, err.Error())
 				os.Exit(1)
 			}
@@ -83,6 +94,47 @@ func GenerateECDSAKey() (*ecdsa.PrivateKey, error) {
 		return nil, errors.New("Can not generate ECDSA private key")
 	} else {
 		return privatekey, nil
+	}
+}
+
+func GenerateMLDSAKey() (*mldsa.PrivateKey, error) {
+	privateKey, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		return nil, fmt.Errorf("can not generate ML-DSA-65 private key: %w", err)
+	}
+	return privateKey, nil
+}
+
+func GenerateSigningKey(postQuantum bool, rsaSize int) (crypto.Signer, error) {
+	if postQuantum {
+		return GenerateMLDSAKey()
+	}
+	return GenerateRSAKey(rsaSize)
+}
+
+func WritePrivateKeyFile(privateKey crypto.Signer, passphrase, filename string) error {
+	switch k := privateKey.(type) {
+	case *rsa.PrivateKey:
+		return WriteRSAKeyFile(k, passphrase, filename)
+	case *ecdsa.PrivateKey:
+		return WriteECDSAKeyFile(k, passphrase, filename)
+	case *mldsa.PrivateKey:
+		return WriteMLDSAKeyFile(k, passphrase, filename)
+	default:
+		return fmt.Errorf("unsupported private key type %T", privateKey)
+	}
+}
+
+func ConvertPrivateKeyToBlock(privateKey crypto.Signer, passphrase string) (*pem.Block, error) {
+	switch k := privateKey.(type) {
+	case *rsa.PrivateKey:
+		return ConvertRSAKeyToBlock(k, passphrase)
+	case *ecdsa.PrivateKey:
+		return ConvertECDSAKeyToBlock(k, passphrase)
+	case *mldsa.PrivateKey:
+		return ConvertMLDSAKeyToBlock(k, passphrase)
+	default:
+		return nil, fmt.Errorf("unsupported private key type %T", privateKey)
 	}
 }
 
@@ -140,6 +192,27 @@ func WriteECDSAKeyFile(privatekey *ecdsa.PrivateKey, passphrase, filename string
 	return WriteECDSAKeyStream(privatekey, passphrase, file)
 }
 
+func WriteMLDSAKeyFile(privatekey *mldsa.PrivateKey, passphrase, filename string) error {
+	privateKeyBlock, err := ConvertMLDSAKeyToBlock(privatekey, passphrase)
+	if err != nil {
+		return err
+	}
+	var file *os.File
+	if filename == "-" {
+		file = os.Stdout
+	} else {
+		file, err = createKeyFile(filename)
+		if err != nil {
+			return errors.New("Error when creating file")
+		}
+		defer file.Close()
+	}
+	if err := pem.Encode(file, privateKeyBlock); err != nil {
+		return fmt.Errorf("error when encoding ML-DSA private key: %w", err)
+	}
+	return nil
+}
+
 func ConvertRSAKeyToBlock(privatekey *rsa.PrivateKey, passphrase string) (*pem.Block, error) {
 	if passphrase == "" {
 		return &pem.Block{
@@ -162,6 +235,25 @@ func ConvertECDSAKeyToBlock(privatekey *ecdsa.PrivateKey, passphrase string) (*p
 		Type:  "EC PRIVATE KEY",
 		Bytes: privateKeyBytes,
 	}, nil
+}
+
+func ConvertMLDSAKeyToBlock(privatekey *mldsa.PrivateKey, passphrase string) (*pem.Block, error) {
+	if passphrase != "" {
+		return encryptKey(privatekey, passphrase)
+	}
+	privateKeyBytes, err := x509.MarshalPKCS8PrivateKey(privatekey)
+	if err != nil {
+		return nil, fmt.Errorf("can not encode ML-DSA private key: %w", err)
+	}
+	return &pem.Block{Type: "PRIVATE KEY", Bytes: privateKeyBytes}, nil
+}
+
+func GenerateMLDSAKeyBlock(passphrase string) (*pem.Block, error) {
+	privateKey, err := GenerateMLDSAKey()
+	if err != nil {
+		return nil, err
+	}
+	return ConvertMLDSAKeyToBlock(privateKey, passphrase)
 }
 
 func encryptKey(privatekey any, passphrase string) (*pem.Block, error) {
@@ -254,4 +346,12 @@ func GenerateECDSAKeyFile(passphrase string, filename string) error {
 		defer privatePem.Close()
 	}
 	return GenerateECDSAKeyStream(passphrase, privatePem)
+}
+
+func GenerateMLDSAKeyFile(passphrase, filename string) error {
+	privateKey, err := GenerateMLDSAKey()
+	if err != nil {
+		return err
+	}
+	return WriteMLDSAKeyFile(privateKey, passphrase, filename)
 }

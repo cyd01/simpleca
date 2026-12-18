@@ -2,7 +2,6 @@ package web
 
 import (
 	"context"
-	"crypto/rsa"
 	"crypto/x509"
 	"fmt"
 	"log"
@@ -39,7 +38,7 @@ Options:
 const caValidityDays = 3650
 
 var (
-	CaKey     *rsa.PrivateKey   = nil
+	CaKey     any               = nil
 	CaCert    *x509.Certificate = nil
 	CaCertURL string            = ""
 )
@@ -81,9 +80,10 @@ func Main(args []string) {
 	ou := f.String("OU", ConfigOU, "Default Unit")
 	nbDays := f.Int("nbdays", ConfigDays, "Default certificate number of days expiration")
 	size := f.Int("size", ConfigSize, "Default private key size")
+	postQuantum := f.Bool("post-quantum", false, "Use ML-DSA-65 for the certificate authority")
 
 	f.SetUsage(usage)
-	f.Parse(args[1:])
+	f.ParseArgs(args[1:])
 
 	ConfigC = *c
 	ConfigST = *st
@@ -92,6 +92,7 @@ func Main(args []string) {
 	ConfigOU = *ou
 	ConfigDays = *nbDays
 	ConfigSize = *size
+	ConfigPostQuantum = *postQuantum
 
 	if ConfigDays < 1 || ConfigDays > ca.MaxCertDays {
 		fmt.Fprintf(os.Stderr, "nbdays must be between 1 and %d\n", ca.MaxCertDays)
@@ -126,14 +127,18 @@ func Main(args []string) {
 
 	if b, _ := tools.Exists(*caKeyFile); !b {
 		fmt.Fprintln(os.Stderr, "Certificate authority private key does not exist, creating", *caKeyFile)
-		if err := ca.GenerateCAPrivateKeyFile(*caKeyFile, *caPassphrase, *size); err != nil {
+		if err := ca.GenerateCAPrivateKeyFileWithPostQuantum(*caKeyFile, *caPassphrase, *size, *postQuantum); err != nil {
 			fmt.Fprintln(os.Stderr, "Can not create CA private key file")
 			os.Exit(1)
 		}
 	}
-	CaKey, err = key.LoadRSAKeyFile(*caKeyFile, *caPassphrase)
+	CaKey, err = key.LoadPrivateKeyFile(*caKeyFile, *caPassphrase)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err.Error())
+		os.Exit(1)
+	}
+	if *postQuantum && !key.IsPostQuantum(CaKey) {
+		fmt.Fprintln(os.Stderr, "--post-quantum requires an ML-DSA CA private key")
 		os.Exit(1)
 	}
 
@@ -147,6 +152,10 @@ func Main(args []string) {
 	CaCert, err = cert.LoadCertFile(*caCertFile)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err.Error())
+		os.Exit(1)
+	}
+	if *postQuantum && !key.IsPostQuantum(CaCert.PublicKey) {
+		fmt.Fprintln(os.Stderr, "--post-quantum requires an ML-DSA CA certificate")
 		os.Exit(1)
 	}
 
@@ -198,6 +207,7 @@ func Main(args []string) {
 		if err != nil {
 			if err != http.ErrServerClosed {
 				fmt.Fprintln(os.Stderr, "Can not start CA web server", err)
+				os.Exit(1)
 			}
 		}
 	}()

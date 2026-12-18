@@ -122,6 +122,8 @@ Options:
      Output file (- for standard output) (default -)
   -passphrase string
      Private key passphrase
+  -post-quantum
+     Create a CA with an ML-DSA-65 key
   -size, -s int
      Private key size (default 2048)
 ```
@@ -146,10 +148,12 @@ Options:
      Output file (- for standard output) (default -)
   -passphrase string
      Private key passphrase
+  -post-quantum
+     Generate an ML-DSA-65 private key
   -size int
      Private key size (in bits (default 2048)
   -type string
-     Private key type (rsa, or ecdsa) (default rsa)
+     Private key type (rsa, ecdsa, or mldsa) (default rsa)
 ```
 
 Example:
@@ -157,6 +161,27 @@ Example:
 ```bash
 simpleca key create -out localhost.key
 ```
+
+### Post-quantum signatures (experimental)
+
+The opt-in `--post-quantum` mode uses standardized **ML-DSA-65** signatures.
+Without the flag, the existing RSA defaults and behavior are retained. The
+flag is available on key creation, CSR creation, CA creation/signing, and
+self-signed certificate creation:
+
+```bash
+simpleca ca create --post-quantum -key ca-pq.key -out ca-pq.crt
+simpleca csr create --post-quantum -key server-pq.key -CN localhost -out localhost-pq.csr
+simpleca ca sign --post-quantum -ca-key ca-pq.key -ca-cert ca-pq.crt -out localhost-pq.crt localhost-pq.csr
+simpleca cert self --post-quantum -key server-pq.key -CN localhost -out localhost-pq.crt
+```
+
+`key create --post-quantum -out server-pq.key` creates the subject key directly.
+When using an existing key or CA, the flag requires its key and certificate
+request to use ML-DSA; it does not silently convert classical keys.
+This enables post-quantum **signatures**, not post-quantum TLS key exchange.
+Peers and TLS implementations must also support ML-DSA certificates for
+interoperability.
 
 ### How to make a certificate signing request
 
@@ -190,6 +215,8 @@ Options:
      Output file (- for standard output) (default -)
   -passphrase string
      Server private key passphrase
+  -post-quantum
+     Generate or require an ML-DSA-65 key
   -size, -s int
      Private key size (default 2048)
 ```
@@ -221,6 +248,8 @@ Options:
      Private key of the certificate authority (default ca.key)
   -ca-pass string
      Private key passphrase of the certificate authority
+  -post-quantum
+     Require ML-DSA CA and CSR keys
   -days int
      Not valid after days (default 3650)
   -out, -c string
@@ -314,6 +343,8 @@ Usage of simpleca:
         Root directory of static files (none served if empty; must not contain private keys)
   -port string
         Port server (default :80)
+  -post-quantum
+        Use ML-DSA-65 for the certificate authority
 ```
 
 Example:
@@ -321,6 +352,13 @@ Example:
 ```bash
 simpleca web -ca-cert ca.crt -ca-key ca.key
 ```
+
+Start the web CA in post-quantum mode with
+`simpleca web --post-quantum`. This creates an ML-DSA-65 CA if the key does not
+exist and enables post-quantum mode by default for the API. The `/key`, `/csr`,
+`/crt`, and `/sign` endpoints also accept `?post-quantum=true`; `/crt` and
+`/sign` require an ML-DSA CA key and certificate, and `/csr` requires an
+ML-DSA private key in its request body.
 
 Certificates are limited to 1095 days. RSA keys must be at least 2048 bits, and the web API generates keys of at most 4096 bits unless `-size` is larger.
 
@@ -341,7 +379,7 @@ curl -s http://127.0.0.1/ca/ca.crt
 ### How to generate a private key
 
 ```bash
-curl -s http://127.0.0.1/key
+curl -s 'http://127.0.0.1/key?post-quantum=true'
 ```
 
 ### How to extract public key from an existing private key
@@ -357,7 +395,7 @@ curl -s -H "Content-type: application/octet-stream" http://127.0.0.1/key/pub --d
 The private key is in `localhost.key` file, and your hostname is `localhost`.
 
 ```bash
-curl -s -H "Content-type: application/octet-stream" http://127.0.0.1/csr?CN=localhost --data-binary "@localhost.key"
+curl -s -H "Content-type: application/octet-stream" 'http://127.0.0.1/csr?CN=localhost&post-quantum=true' --data-binary "@localhost.key"
 ```
 
 `CN` stands for **Common name** and is the only mandatory parameter. Others parameters can also be passed:
@@ -374,13 +412,13 @@ curl -s -H "Content-type: application/octet-stream" http://127.0.0.1/csr?CN=loca
 The certificate signing request is in `localhost.csr` file. The request is for a 90-days valid certificate.
 
 ```bash
-curl -s -H "Content-type: application/octet-stream" -X POST http://127.0.0.1/sign?days=90 --data-binary "@localhost.csr"
+curl -s -H "Content-type: application/octet-stream" -X POST 'http://127.0.0.1/sign?days=90&post-quantum=true' --data-binary "@localhost.csr"
 ```
 
 ### How to get all-in-one (key, csr, certificate)
 
 ```bash
-curl -s http://127.0.0.1/crt?CN=localhost
+curl -s 'http://127.0.0.1/crt?CN=localhost&post-quantum=true'
 ```
 
 ### Output types
@@ -419,9 +457,16 @@ Usage of simpleca:
      Private key of the ACME web server (if ssl enabled)
   -port string
      Port server (default :8080)
+  -post-quantum
+     Require ML-DSA CA and certificate request keys
   -ssl
      Enable SSL server mode
 ```
+
+The ACME CA can be configured with `--post-quantum`; it then requires an
+ML-DSA-65 CA key/certificate and only issues for CSRs whose subject key is
+ML-DSA. The ACME client must be able to submit and consume ML-DSA CSRs and
+certificates.
 
 > This ACME mock server does not make any verification (no challenge). It always respond a valid certificate on each request.
 

@@ -16,9 +16,16 @@
 *.csr
 *.crt
 *.conf
+ca.key
+ca.crt
+ca-pq.key
+ca-pq.crt
 csr.pem
 key.pem
 cert.pem
+csr-pq.pem
+key-pq.pem
+cert-pq.pem
 .vscode/
 
 # OS specific
@@ -27,3 +34,4 @@ main_darwin.go
 main_linux.go
 main_windows.go
 resource.syso
+server/

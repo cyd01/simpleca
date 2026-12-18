@@ -3,6 +3,7 @@ package key
 import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -52,6 +53,26 @@ func TestEncryptedECDSAKeyRoundTrip(t *testing.T) {
 	}
 	if !priv.Equal(got.(*ecdsa.PrivateKey)) {
 		t.Fatal("decrypted key differs")
+	}
+}
+
+func TestMLDSAKeyRoundTrip(t *testing.T) {
+	privateKey, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, passphrase := range []string{"", "secret"} {
+		block, err := ConvertMLDSAKeyToBlock(privateKey, passphrase)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := LoadPrivateKey(pem.EncodeToMemory(block), passphrase)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !privateKey.Equal(got) {
+			t.Fatal("loaded ML-DSA key differs")
+		}
 	}
 }
 

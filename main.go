@@ -19,12 +19,12 @@ Usage:  simpleca COMMAND [OPTIONS]
 A simple tools to manage SSL stuff
 
 Commands:
-  acme             Start an ACME certificate authority web server
-  ca               Manage certificate authority
-  cert             Manage server certificates
-  csr              Manage server certificate signing request
-  key              Manage keys
-  web              Start an automatic certificate authority web server
+    acme             Start an ACME certificate authority web server
+    ca               Manage certificate authority
+    cert             Manage server certificates
+    csr              Manage server certificate signing request
+    key              Manage keys
+    web              Start an automatic certificate authority web server
 
 Run 'simpleca COMMAND -h' for more informations on a command
 

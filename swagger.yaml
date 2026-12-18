@@ -60,6 +60,8 @@ paths:
               value: rsa
             ecdsa:
               value: ecdsa
+            mldsa:
+              value: mldsa
         - in: query
           name: passphrase
           required: false
@@ -67,6 +69,13 @@ paths:
           description: passphrase of the private key
           schema:
             type: string
+        - in: query
+          name: post-quantum
+          required: false
+          description: Generate an ML-DSA-65 key; defaults to the web server setting
+          schema:
+            type: boolean
+            default: false
       responses:
         '200':
           description: here is a private key
@@ -177,6 +186,13 @@ paths:
           description: passphrase of the private key
           schema:
             type: string
+        - in: query
+          name: post-quantum
+          required: false
+          description: Require an ML-DSA private key; defaults to the web server setting
+          schema:
+            type: boolean
+            default: false
         - in: query
           name: C
           required: false
@@ -321,6 +337,8 @@ paths:
               value: rsa
             ecdsa:
               value: ecdsa
+            mldsa:
+              value: mldsa
         - in: query
           name: passphrase
           required: false
@@ -328,6 +346,13 @@ paths:
           description: passphrase of the private key
           schema:
             type: string
+        - in: query
+          name: post-quantum
+          required: false
+          description: Generate an ML-DSA-65 key and require an ML-DSA CA; defaults to the web server setting
+          schema:
+            type: boolean
+            default: false
         - name: days
           in: query
           required: false
@@ -479,6 +504,13 @@ paths:
             format: int32
             minimum: 1
           example: 3650
+        - in: query
+          name: post-quantum
+          required: false
+          description: Require ML-DSA CA and CSR keys; defaults to the web server setting
+          schema:
+            type: boolean
+            default: false
       requestBody:
         description: The certificate signing request
         required: true
@@ -565,6 +597,7 @@ components:
       enum:
         - rsa
         - ecdsa
+        - mldsa
     output:
       type: object
       properties:

@@ -3,6 +3,7 @@ package csr
 import (
 	"crypto"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -32,6 +33,7 @@ func Create(args []string) {
 	privKey := f.StringP("key", "k", "-", "Server private key file")
 	size := f.IntP("size", "s", 2048, "Private key size")
 	passphrase := f.String("passphrase", "", "Server private key passphrase")
+	postQuantum := f.Bool("post-quantum", false, "Generate or require an ML-DSA-65 key")
 	AltNames := f.StringP("alt-names", "a", "", "Coma separated alternate names list")
 	IPs := f.StringP("ips", "i", "", "Coma separated IP addresses list")
 	Country := f.String("C", "", "Country name")
@@ -43,7 +45,7 @@ func Create(args []string) {
 	out := f.String("out", "-", "Output file (- for standard output)")
 
 	f.SetUsage(CreateUsage)
-	f.Parse(args[1:])
+	f.ParseArgs(args[1:])
 	if f.NArg() != 0 {
 		CreateUsage()
 	} else {
@@ -78,6 +80,10 @@ func Create(args []string) {
 				fmt.Fprint(os.Stderr, err.Error())
 				os.Exit(1)
 			}
+			if *postQuantum && !key.IsPostQuantum(privateKey) {
+				fmt.Fprintln(os.Stderr, "--post-quantum requires an ML-DSA private key")
+				os.Exit(1)
+			}
 
 			fmt.Fprintln(os.Stderr, "Generating certificate sign request")
 			err = GenerateCSRFile(CN, C, ST, L, O, OU, SA, PC, altNames, ips, privateKey, *out)
@@ -87,12 +93,12 @@ func Create(args []string) {
 			}
 		} else {
 			fmt.Fprintln(os.Stderr, "Generating private key")
-			privateKey, err := key.GenerateRSAKey(*size)
+			privateKey, err := key.GenerateSigningKey(*postQuantum, *size)
 			if err != nil {
 				fmt.Fprint(os.Stderr, err.Error())
 				os.Exit(1)
 			}
-			err = key.WriteRSAKeyFile(privateKey, *passphrase, *privKey)
+			err = key.WritePrivateKeyFile(privateKey, *passphrase, *privKey)
 			if err != nil {
 				fmt.Fprint(os.Stderr, err.Error())
 				os.Exit(1)
@@ -207,7 +213,7 @@ func WriteCSRStream(csr *x509.CertificateRequest, file *os.File) error {
 	return nil
 }
 
-func GenerateCSRTemplate(name, C, ST, L, O, OU, SA, PC string, altNames []string, ips []net.IP, key any) (*x509.CertificateRequest, error) {
+func GenerateCSRTemplate(name, C, ST, L, O, OU, SA, PC string, altNames []string, ips []net.IP, signer any) (*x509.CertificateRequest, error) {
 	tmpl := &x509.CertificateRequest{
 		Subject: pkix.Name{
 			Country:            []string{},
@@ -226,7 +232,11 @@ func GenerateCSRTemplate(name, C, ST, L, O, OU, SA, PC string, altNames []string
 		IPAddresses:        ips,
 		URIs:               []*url.URL{},
 	}
-	tmpl.PublicKey = key.(crypto.Signer).Public()
+	signerKey := signer.(crypto.Signer)
+	if _, ok := signerKey.Public().(*rsa.PublicKey); !ok {
+		tmpl.SignatureAlgorithm = x509.UnknownSignatureAlgorithm
+	}
+	tmpl.PublicKey = signerKey.Public()
 	if len(C) > 0 {
 		tmpl.Subject.Country = []string{C}
 	}

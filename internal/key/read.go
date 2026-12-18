@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
@@ -35,7 +36,7 @@ func Read(args []string) {
 	passphrase := f.String("passphrase", "", "Private key passphrase")
 
 	f.SetUsage(ReadUsage)
-	f.Parse(args[1:])
+	f.ParseArgs(args[1:])
 	if f.NArg() != 1 {
 		ReadUsage()
 	} else {
@@ -64,6 +65,13 @@ func Read(args []string) {
 			case *ed25519.PrivateKey:
 				fmt.Fprintln(os.Stderr, "ED25519 private key not available")
 				os.Exit(1)
+			case *mldsa.PrivateKey:
+				if bytes, err := x509.MarshalPKCS8PrivateKey(key); err == nil {
+					fmt.Print(string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: bytes})))
+				} else {
+					fmt.Fprintln(os.Stderr, err)
+					os.Exit(1)
+				}
 			default:
 				fmt.Fprintln(os.Stderr, "Unknown private key type")
 				os.Exit(1)
@@ -98,18 +106,41 @@ func LoadPrivateKeyStream(file *os.File, passphrase string) (any, error) {
 }
 
 func LoadPrivateKey(bytes []byte, passphrase string) (any, error) {
-	if key, err := LoadRSAKey(bytes, passphrase); err == nil {
-		return key, nil
-	} else if err == ECDSA {
-		if key, err := LoadECDSAKey(bytes, passphrase); err == nil {
-			return key, nil
-		} else {
-			return nil, err
+	block, _ := pem.Decode(bytes)
+	if block == nil {
+		return nil, errors.New("Can not decode private key")
+	}
+	switch block.Type {
+	case "PRIVATE KEY", encryptedPKCS8Type:
+		der := block.Bytes
+		if block.Type == encryptedPKCS8Type {
+			var err error
+			der, err = decryptPKCS8(block, passphrase)
+			if err != nil {
+				return nil, err
+			}
 		}
-	} else if err == ED25519 {
-		return nil, err
-	} else {
-		return nil, err
+		privateKey, err := x509.ParsePKCS8PrivateKey(der)
+		if err != nil {
+			if block.Type == encryptedPKCS8Type {
+				return nil, errDecrypt
+			}
+			return nil, errors.New("Can not decode private key")
+		}
+		switch privateKey.(type) {
+		case *rsa.PrivateKey, *ecdsa.PrivateKey, *mldsa.PrivateKey:
+			return privateKey, nil
+		case ed25519.PrivateKey:
+			return nil, ED25519
+		default:
+			return nil, errors.New("Unknown private key type")
+		}
+	case "RSA PRIVATE KEY":
+		return LoadRSAKey(bytes, passphrase)
+	case "EC PRIVATE KEY":
+		return LoadECDSAKey(bytes, passphrase)
+	default:
+		return nil, errors.New("Unknown private key type")
 	}
 }
 

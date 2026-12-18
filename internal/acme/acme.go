@@ -47,10 +47,10 @@ type Directory struct {
 	NewNonceURL   string `json:"newNonce"`
 	NewAccountURL string `json:"newAccount"`
 	NewOrderURL   string `json:"newOrder"`
-	NewAuthzURL   string `json:"newAuthz",omitempty`
+	NewAuthzURL   string `json:"newAuthz,omitempty"`
 	RevokeCertURL string `json:"revokeCert"`
 	KeyChangeURL  string `json:"keyChange"`
-	Meta          Meta   `json:"meta",omitempty`
+	Meta          Meta   `json:"meta,omitempty"`
 }
 
 // Meta the ACME meta object (related to Directory).
